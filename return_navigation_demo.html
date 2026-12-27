@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Return Navigation Demo</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,Arial;background:#f4f6f8;color:#17202a}.wrap{max-width:900px;margin:auto;padding:14px}.panel{background:white;border-radius:12px;padding:14px;margin-bottom:12px;box-shadow:0 1px 5px #0001}h2{margin:0 0 8px;font-size:20px}#map{height:55vh;min-height:320px;border-radius:12px;overflow:hidden}.buttons{display:flex;gap:8px;flex-wrap:wrap}button{border:0;border-radius:8px;padding:11px 14px;font-weight:650;background:#175cd3;color:white}button.secondary{background:#475467}button:disabled{opacity:.45}#status{font-weight:650;margin:8px 0}#guidance{font-size:17px;font-weight:700}small{color:#667085}
+</style></head>
+<body><div class="wrap">
+<div class="panel"><h2>Offline Return Navigation – Trial Demo</h2><div class="buttons"><button id="start">Start journey</button><button id="stop" class="secondary" disabled>Stop recording</button><button id="return" disabled>Return to start</button><button id="reset" class="secondary">Reset</button></div><div id="status">Ready. Allow location access when prompted.</div><div id="guidance">Start a journey to record your route.</div><small>Keep this page open and allow location access. GPS accuracy varies; use a 25–40 m deviation threshold for a basic outdoor trial.</small></div>
+<div id="map"></div><div class="panel"><b>Recorded points:</b> <span id="count">0</span> &nbsp; <b>GPS accuracy:</b> <span id="accuracy">—</span></div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map=L.map('map').setView([13.0827,80.2707],13);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+let points=[],watchId=null,returning=false,targetIndex=0,marker=null,journeyLine=null,returnLine=null,accuracyCircle=null;
+const $=id=>document.getElementById(id);
+const startBtn=$('start'),stopBtn=$('stop'),returnBtn=$('return');
+const rad=x=>x*Math.PI/180;
+function distance(a,b){const R=6371000,dLat=rad(b.lat-a.lat),dLon=rad(b.lng-a.lng),x=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2;return 2*R*Math.asin(Math.sqrt(x));}
+function bearing(a,b){const p1=rad(a.lat),p2=rad(b.lat),dl=rad(b.lng-a.lng);const y=Math.sin(dl)*Math.cos(p2),x=Math.cos(p1)*Math.sin(p2)-Math.sin(p1)*Math.cos(p2)*Math.cos(dl);return (Math.atan2(y,x)*180/Math.PI+360)%360;}
+function arrow(deg){return ['↑','↗','→','↘','↓','↙','←','↖'][Math.round(deg/45)%8];}
+function status(t){$('status').textContent=t;}
+function draw(){if(journeyLine)map.removeLayer(journeyLine);journeyLine=L.polyline(points,{color:'#1769d2',weight:5}).addTo(map);$('count').textContent=points.length;if(points.length)map.fitBounds(journeyLine.getBounds(),{padding:[25,25]});}
+function onPosition(pos){const p={lat:pos.coords.latitude,lng:pos.coords.longitude};$('accuracy').textContent=Math.round(pos.coords.accuracy)+' m';
+ if(marker)marker.setLatLng(p);else marker=L.marker(p).addTo(map).bindPopup('Current phone location');
+ if(accuracyCircle)accuracyCircle.setLatLng(p).setRadius(pos.coords.accuracy);else accuracyCircle=L.circle(p,{radius:pos.coords.accuracy,color:'#777',weight:1,fillOpacity:.06}).addTo(map);
+ if(!returning){if(!points.length||distance(points[points.length-1],p)>=8){points.push(p);draw();status('Recording journey…');}return;}
+ guideBack(p);
+}
+function start(){if(!navigator.geolocation){status('Geolocation is not supported by this browser.');return;}if(!window.isSecureContext){status('Location access needs HTTPS. Host this file on GitHub Pages or another HTTPS site.');return;}points=[];returning=false;targetIndex=0;if(journeyLine)map.removeLayer(journeyLine);if(returnLine)map.removeLayer(returnLine);returnLine=null;draw();watchId=navigator.geolocation.watchPosition(onPosition,e=>status('GPS error: '+e.message),{enableHighAccuracy:true,maximumAge:1000,timeout:15000});startBtn.disabled=true;stopBtn.disabled=false;returnBtn.disabled=true;status('Waiting for GPS fix…');$('guidance').textContent='Walk or travel a short route. Keep this page open.';}
+function stop(){if(watchId!==null)navigator.geolocation.clearWatch(watchId);watchId=null;startBtn.disabled=false;stopBtn.disabled=true;returnBtn.disabled=points.length<2;status('Journey recording stopped. '+points.length+' points saved in this page.');}
+function beginReturn(){if(points.length<2)return;returning=true;targetIndex=points.length-2;const reverse=[...points].reverse();if(returnLine)map.removeLayer(returnLine);returnLine=L.polyline(reverse,{color:'#16a36a',weight:5,dashArray:'8 7'}).addTo(map);if(watchId!==null)navigator.geolocation.clearWatch(watchId);watchId=navigator.geolocation.watchPosition(onPosition,e=>status('GPS error: '+e.message),{enableHighAccuracy:true,maximumAge:1000,timeout:15000});status('Return mode: following your recorded path in reverse.');$('guidance').textContent='Return guidance will appear here.';}
+function guideBack(p){if(points.length<2)return;let nearest=-1,min=Infinity;for(let i=0;i<=targetIndex;i++){const d=distance(p,points[i]);if(d<min){min=d;nearest=i;}}
+ // Find nearest point on the remaining return path (indices 0..targetIndex).
+ if(nearest>=0&&min>35){targetIndex=nearest;status('Route deviation detected — guiding you back to the recorded route.');$('guidance').textContent='↩ Recovery: head '+Math.round(bearing(p,points[targetIndex]))+'° for about '+Math.round(min)+' m to rejoin your route.';return;}
+ while(targetIndex>0&&distance(p,points[targetIndex])<18)targetIndex--;
+ const target=points[targetIndex];const d=distance(p,target);if(targetIndex===0&&d<20){$('guidance').textContent='You have returned to your starting point.';status('Journey complete.');if(watchId!==null)navigator.geolocation.clearWatch(watchId);watchId=null;return;}
+ const b=bearing(p,target);$('guidance').textContent=arrow(b)+' Continue towards the next recorded point — '+Math.round(d)+' m away.';status('Return mode: on recorded route.');
+}
+function reset(){if(watchId!==null)navigator.geolocation.clearWatch(watchId);watchId=null;points=[];returning=false;targetIndex=0;[journeyLine,returnLine,marker,accuracyCircle].forEach(x=>{if(x)map.removeLayer(x)});journeyLine=returnLine=marker=accuracyCircle=null;$('count').textContent='0';$('accuracy').textContent='—';$('guidance').textContent='Start a journey to record your route.';status('Ready. Allow location access when prompted.');startBtn.disabled=false;stopBtn.disabled=true;returnBtn.disabled=true;}
+startBtn.onclick=start;stopBtn.onclick=stop;returnBtn.onclick=beginReturn;$('reset').onclick=reset;
+</script></body></html>
